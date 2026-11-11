@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-DATV Bake-Tools – Dokumentation</title>
+<style>
+  :root { --bg: #ffffff; --fg: #1c2530; --leise: #5a6672; --linie: #d5dbe1; --flaeche: #f3f5f7; --akzent: #0b6aa8; --warn: #8a4b00; --warnbg: #fff4e0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14181d; --fg: #e3e8ee; --leise: #9aa6b2; --linie: #333c46; --flaeche: #1d232a; --akzent: #6bb8ee; --warn: #ffcb7a; --warnbg: #33290f; }
+  }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, sans-serif; margin: 0; }
+  main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  h1 { font-size: 1.8rem; margin: 0 0 .3rem; }
+  h2 { font-size: 1.3rem; margin: 2.4rem 0 .6rem; padding-top: .6rem; border-top: 1px solid var(--linie); }
+  h3 { font-size: 1.05rem; margin: 1.4rem 0 .4rem; }
+  p, li { max-width: 46rem; }
+  a { color: var(--akzent); }
+  code, pre { font: 0.9em ui-monospace, "DejaVu Sans Mono", monospace; }
+  code { background: var(--flaeche); padding: .08em .3em; border-radius: 3px; }
+  pre { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .95em; }
+  .rahmen { overflow-x: auto; }
+  th, td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--linie); }
+  th { color: var(--leise); font-weight: 600; }
+  td:first-child { white-space: nowrap; }
+  .hinweis { background: var(--warnbg); color: var(--warn); border-radius: 6px; padding: .6rem .9rem; max-width: 46rem; }
+  .unter { color: var(--leise); margin-top: 0; }
+  nav ul { columns: 2; padding-left: 1.2rem; max-width: 46rem; }
+  img { max-width: 100%; height: auto; border: 1px solid var(--linie); border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>ESP32-DATV Bake-Tools</h1>
+<p class="unter">Skripte und eine Bedienoberfläche für die Stand-alone-DVB-S2-Bake auf dem ESP32-C3 (Firmware ESP32-DATV-SA von ok1cdj)</p>
+
+<p>Die Firmware sendet einen im Flash gespeicherten DVB-S2-Loop, sobald der ESP32-C3 Strom hat. Frequenz, Pegel,
+Symbolrate und Rufzeichen stehen im Loop. Diese Werkzeuge bauen solche Loops aus Videos, Testbildern oder einem
+Ordner mit Bildern, schreiben sie in den ESP32 und schalten die Bake ein und aus. Die Firmware selbst wird nicht
+verändert und nicht neu geflasht: „schreiben“ heißt hier immer, den Loop in die Daten-Partition zu schreiben.</p>
+
+<p class="hinweis">Die Bake sendet im 13-cm-Band. Der Betrieb braucht eine Amateurfunkzulassung; für Frequenz, Leistung
+und Aussendung ist der Betreiber verantwortlich.</p>
+
+<nav>
+<ul>
+  <li><a href="#voraussetzungen">Voraussetzungen</a></li>
+  <li><a href="#einrichten">Einrichten</a></li>
+  <li><a href="#schnellstart">Schnellstart</a></li>
+  <li><a href="#skripte">Die Skripte</a></li>
+  <li><a href="#video">Eigenes Video, Testbild, Bildfolge</a></li>
+  <li><a href="#gui">Bedienoberfläche</a></li>
+  <li><a href="#autostart">USB-Autostart (Dienst)</a></li>
+  <li><a href="#flash">Was in den Flash passt</a></li>
+  <li><a href="#empfang">Empfänger einstellen</a></li>
+  <li><a href="#hinweise">Hinweise und Fehlersuche</a></li>
+  <li><a href="#dateien">Dateien</a></li>
+</ul>
+</nav>
+
+<h2 id="voraussetzungen">Voraussetzungen</h2>
+<ul>
+  <li>Linux mit Bash und Python 3. Entwickelt und benutzt unter Ubuntu mit GNOME.</li>
+  <li>ESP32-C3 mit der Firmware <a href="https://github.com/ok1cdj/ESP32-DATV-SA">ok1cdj/ESP32-DATV-SA</a>
+      (getestet mit <code>v0.2.0-sa</code>, Branch <code>xiao-panel</code>). Er meldet sich am USB als
+      „Espressif USB JTAG/serial debug unit“ (<code>303a:1001</code>).</li>
+  <li>Die Werkzeuge aus <a href="https://github.com/ok1cdj/ESP32-ATV">ok1cdj/ESP32-ATV</a> in <code>~/sdr/ESP32-ATV</code>
+      (anderer Ort: Umgebungsvariable <code>ATV_DIR</code>). Benutzt werden <code>tx/make_flash_loop.py</code>,
+      <code>tx/c3_vidw.py</code> und der DVB-S2-Encoder <code>s2enc</code>; den übersetzt <code>bake_neu.sh</code> beim
+      ersten Lauf mit <code>gcc</code>.</li>
+  <li>Programme: <code>ffmpeg</code> und <code>ffprobe</code>, <code>esptool</code>, <code>fuser</code> (Paket psmisc),
+      Python-Module <code>pyserial</code> und <code>Pillow</code>, für die Oberfläche <code>tkinter</code>.</li>
+  <li>Zugriff auf den seriellen Port (üblich: Mitglied der Gruppe <code>dialout</code>).</li>
+  <li>Für den Autostart: systemd mit Benutzerdiensten (<code>systemctl --user</code>).</li>
+</ul>
+
+<h2 id="einrichten">Einrichten</h2>
+<pre><code>git clone &lt;dieses Repository&gt; ~/sdr/ESP32-DATV-Bake-Tools
+cd ~/sdr/ESP32-DATV-Bake-Tools
+cp station.conf.beispiel station.conf
+nano station.conf            # Rufzeichen, Locator, Stadt, Name, TX, Equipment, Spiegel, Textzeilen</code></pre>
+<p>Der ESP32 wird über seinen Namen unter <code>/dev/serial/by-id</code> gefunden; der enthält die MAC und bleibt gleich,
+egal ob das Gerät als <code>ttyACM0</code> oder <code>ttyACM1</code> erscheint. Stecken mehrere ESP32, gilt der erste;
+mit <code>C3_MAC=AA:BB:CC:DD:EE:FF</code> oder <code>C3_PORT=/dev/ttyACM0</code> vor dem Befehl wählt man einen bestimmten.</p>
+
+<h2 id="schnellstart">Schnellstart</h2>
+<pre><code>./bake_video.sh                          # Testbild mit den Stationsdaten nach media/bake_&lt;CALL&gt;.mp4
+./bake_neu.sh -v media/bake_N0CALL.mp4 -s 0 -f 2345 -a 13     # Loop bauen und schreiben, leise (-27 dB)
+./bake.sh status                         # an / aus / kein Loop
+./bake.sh aus                            # Sender aus
+./bake.sh an                             # Sender an
+./bake.sh pegel 300                      # Pegel ändern (baut neu und schreibt, rund 1,5 Minuten)
+./bake_gui.py                            # Bedienoberfläche</code></pre>
+<p>Jedes Skript zeigt mit <code>-h</code> seine Hilfe mit Beispielen.</p>
+
+<h2 id="skripte">Die Skripte</h2>
+<div class="rahmen">
+<table>
+<tr><th>Skript</th><th>Zweck</th></tr>
+<tr><td><code>bake.sh BEFEHL</code></td><td>Sammelbefehl: <code>an</code>, <code>aus</code>, <code>status</code>, <code>reset</code>,
+  <code>freq MHz</code>, <code>pegel AMP</code>, <code>sr BAUD</code>, <code>fec RATE</code>, <code>video DATEI</code>,
+  <code>aendern [Optionen]</code>, <code>neu</code>, <code>aktuell</code>, <code>loops</code>, <code>schreiben DATEI</code>,
+  <code>loeschen</code> und die Firmware-Abfragen. <code>freq</code>, <code>pegel</code>, <code>sr</code>, <code>fec</code>
+  und <code>video</code> ändern nur den genannten Wert; die übrigen stehen in <code>loops/aktuell.conf</code>.</td></tr>
+<tr><td><code>bake_neu.sh</code></td><td>Loop aus einem Video bauen und schreiben. Optionen: Frequenz <code>-f</code>, Pegel <code>-a</code>,
+  Symbolrate <code>-b</code>, Coderate <code>-r</code>, Frame <code>-F</code>, Video <code>-v</code>, Start <code>-s</code>,
+  Länge <code>-t</code>, Rufzeichen <code>-c</code>, Ausgabe <code>-o</code>, nur bauen <code>-n</code>.</td></tr>
+<tr><td><code>bake_video.sh</code></td><td>Video für den Loop erzeugen: Testbild mit Stationsdaten, eigenes Bild oder Bildfolge aus einem
+  Verzeichnis. Siehe <a href="#video">unten</a>.</td></tr>
+<tr><td><code>bake_schreiben.sh LOOP.bin</code></td><td>Fertigen Loop schreiben und den ESP32 neu starten.</td></tr>
+<tr><td><code>schreibe_letzten_loop.sh</code></td><td>Neueste Datei aus <code>loops/</code> schreiben (<code>-n</code>: nur anzeigen).</td></tr>
+<tr><td><code>bake_an.sh</code></td><td>Bake ein: ESP32 neu starten; meldet einen fehlenden Loop.</td></tr>
+<tr><td><code>bake_aus.sh</code></td><td>Bake aus bis zum nächsten Reset; <code>--loeschen</code> entfernt den Loop.</td></tr>
+<tr><td><code>bake_status.sh</code></td><td>Zustand abfragen ohne Neustart: an (mit Frequenz), aus, kein Loop oder Download-Modus.</td></tr>
+<tr><td><code>c3_reset.sh</code></td><td>ESP32 neu starten (Watchdog-Reset über esptool) und Boot-Meldungen zeigen; holt ihn auch aus dem Download-Modus.</td></tr>
+<tr><td><code>cmd_esp32_DATV.sh</code></td><td>Alle neun Textbefehle der Firmware in einem Skript, mit Prüfung der Argumente:
+  <code>info</code>, <code>heap</code>, <code>pa</code>, <code>bdc …</code>, <code>vidw erase</code>, <code>vidw schreiben DATEI</code>,
+  <code>qpskt</code>, <code>psk8t</code>, <code>a16t</code>, <code>a32t</code>. <code>-a</code> schaltet die Bake danach wieder ein.</td></tr>
+<tr><td><code>c3_befehl.sh</code></td><td>Beliebige Textzeile an den ESP32 schicken und die Antwort zeigen.</td></tr>
+<tr><td><code>info.sh</code>, <code>heap.sh</code>, <code>pa.sh</code>, <code>bdc.sh</code></td><td>Kurzformen für die Abfragen.</td></tr>
+<tr><td><code>qpskt.sh</code>, <code>psk8t.sh</code>, <code>a16t.sh</code>, <code>a32t.sh</code></td><td>Testaussendungen:
+  <code>f_MHz baud sps [amp [sekunden …]]</code>. Bestätigt ist nur QPSK; die anderen Modi stammen aus dem Quelltext der Firmware.</td></tr>
+<tr><td><code>bake_common.sh</code></td><td>Gemeinsame Einstellungen (Gerätesuche, Ort der ok1cdj-Werkzeuge); wird von den anderen eingebunden.</td></tr>
+</table>
+</div>
+
+<h2 id="video">Eigenes Video, Testbild, Bildfolge</h2>
+<pre><code>./bake_video.sh                                   # Testbild: Farbbalken, Rufzeichen groß, Stationszeilen
+./bake_video.sh -b bild.png -o media/bild.mp4     # eigenes Bild als Standbild
+./bake_video.sh -V ~/Bilder/bake -k -d 10         # alle Bilder und Videos des Ordners, 10 s je Bild, Testbild vorweg
+./bake_video.sh -V ~/Bilder/bake -u "N0CALL JO00AA"   # Text unten in jedes Bild einblenden
+./bake_video.sh -V ~/Bilder/bake -k -w            # bauen und gleich als Loop in den ESP32 schreiben</code></pre>
+<ul>
+  <li><code>-V VERZ</code> nimmt png, jpg, jpeg, webp, bmp, gif und mp4, mkv, mov, ts aus dem Ordner selbst (keine Unterordner),
+      nach Namen sortiert. Bilder stehen <code>-d</code> Sekunden (Standard 20), Videos laufen ganz, ohne Ton.</li>
+  <li><code>-u TEXT</code> legt einen Balken mit Text an den unteren Rand jedes Bildes und Videos. Das Stations-Testbild bekommt
+      ihn nicht, dort stehen die Stationszeilen. Dauerhaft: <code>UNTEN="…"</code> in <code>station.conf</code>.</li>
+  <li>Am Ende nennt das Skript die höchste Symbolrate, mit der das Video in den Flash passt, und den fertigen Befehl dazu.</li>
+  <li>Die Texte werden mit Python/Pillow gezeichnet, der <code>drawtext</code>-Filter von ffmpeg wird nicht gebraucht.</li>
+  <li>Der Loop hat bei 333 kS/s 480 Pixel Breite und 15 Bilder/s, unter 100 kb/s Video 320 Pixel und 5 Bilder/s: große Schrift nehmen.</li>
+</ul>
+
+<h2 id="gui">Bedienoberfläche</h2>
+<p><code>./bake_gui.py</code> fasst die Skripte in einem Fenster zusammen. Sie ruft nur die Skripte auf; was sie tun, steht im
+Protokoll unten im Fenster.</p>
+<p><img src="bilder/bake_gui.png" alt="Bedienoberfläche mit QO-100-Raster, Loop-Einstellungen und Loop-Liste"></p>
+<h3>Gerät und Bake</h3>
+<ul>
+  <li>Zeigt, ob ein ESP32 eingesteckt ist (mit Port und MAC), und den Zustand der Bake. Einstecken und Abziehen erkennt das Fenster selbst.</li>
+  <li>Knöpfe „Status abfragen“, „Bake AN“, „Bake AUS“. Die Statuszeile nennt die echte Sendefrequenz und in Klammern den Wert im Loop.</li>
+  <li>Den Zustand kennt das Fenster nur nach einer Aktion oder einer Abfrage. Von sich aus fragt es nicht, weil jede Abfrage eine laufende Bake für 5 Sekunden anhält.</li>
+</ul>
+<h3>QO-100-Raster</h3>
+<ul>
+  <li>Der Breitband-Transponder von 2401 bis 2410 MHz mit den Kanälen nach dem BATC-Bandplan: W1–W3 (1 MS/s), N1–N14 (250–500 kS/s), 1–27 (33–125 kS/s), dazu die Bake und die Downlink-Skala (Uplink + 8089,5 MHz).</li>
+  <li>Ein Klick auf einen Kanal setzt die Sendefrequenz. Der Kanal kommt auch in den Dateinamen des Loops (<code>N2</code>, <code>W1</code>, schmale Kanäle als <code>K20</code>).</li>
+  <li>Die Symbolrate wählt man selbst passend zum Kanal. Gespeicherte Loops gehen bis 333 kS/s.</li>
+</ul>
+<h3>Sendefrequenz und Ablage</h3>
+<ul>
+  <li>„Sendefrequenz“ ist die Frequenz, auf der das Signal wirklich liegen soll. In den Loop kommt Sendefrequenz minus Ablage.</li>
+  <li>Die Ablage ist bei jedem ESP32 anders (Quarz). Messen: einen Loop bauen, die Empfangsfrequenz bestimmen und die Differenz in kHz bei „Ablage kHz“ eintragen. Beispiel: Loop auf 2344,826 MHz, Empfang auf 2345,000 MHz, Ablage 174.</li>
+  <li>Der Wert wird je MAC gemerkt. Die Auswahlliste am Feld zeigt alle gemerkten Werte mit MAC; beim Einstecken gilt der Wert des erkannten ESP32, ein unbekannter beginnt mit 0.</li>
+  <li>Der Wert gilt für die gemessene Frequenz. Kommt der Fehler vom Quarz, wächst er mit der Frequenz (bei 174 kHz auf 2345 MHz wären es rund 179 kHz auf 2408 MHz).</li>
+</ul>
+<h3>Neuer Loop aus einem Verzeichnis</h3>
+<ul>
+  <li>Verzeichnis mit Bildern und Videos, Sekunden je Bild, Stations-Testbild vorweg, Pegel, Symbolrate, FEC. Daneben steht, wie viele Bilder in den Flash passen.</li>
+  <li>Die letzten fünf Verzeichnisse stehen in der Auswahlliste des Felds und auf den Knöpfen 1–5 rechts.</li>
+  <li>„Text unten“ blendet die Zeile <code>INFO</code> aus <code>station.conf</code> in jedes Bild ein. Das Feld ist editierbar und schreibt Änderungen in die Datei zurück.</li>
+  <li>„Bauen und in den C3 schreiben“ macht alles in einem Zug, „Nur bauen“ lässt den ESP32 in Ruhe.</li>
+</ul>
+<h3>Vorhandene Loops</h3>
+<ul>
+  <li>Alle Loop-Dateien mit Frequenz, Pegel, Symbolrate, Länge und Datum; der zuletzt geschriebene ist grün.</li>
+  <li>Doppelklick oder „Schreiben + Start“ überträgt den Loop und startet die Bake.</li>
+</ul>
+<p>Die Eingaben stehen in <code>gui.conf</code> (JSON) neben dem Skript.</p>
+
+<h2 id="autostart">USB-Autostart (Dienst)</h2>
+<p>Die Oberfläche kann von selbst starten, sobald der ESP32 eingesteckt wird. Dafür richtet sie einen systemd-Benutzerdienst ein;
+<code>sudo</code> und udev-Regeln braucht es nicht.</p>
+<h3>Einrichten und entfernen</h3>
+<ol>
+  <li>ESP32 einstecken und <code>./bake_gui.py</code> starten.</li>
+  <li>Menü <b>Dienst → Autostart für den eingesteckten ESP32 installieren</b> (oder der Knopf „Autostart EIN“).</li>
+</ol>
+<p>Weitere Menüpunkte: den eingesteckten ESP32 wieder herausnehmen, den Dienst für alle ESP32 löschen, den Status zeigen.
+Die Zeile „Autostart“ im Fenster zeigt, ob der Dienst für den eingesteckten ESP32 gilt.</p>
+<h3>Wie es funktioniert</h3>
+<p>systemd legt für jeden seriellen Port eine Geräte-Einheit an, auch unter dem festen Namen aus <code>/dev/serial/by-id</code>,
+der die MAC enthält. Der Dienst wird von dieser Geräte-Einheit „gewünscht“ (<code>WantedBy=</code>) und startet deshalb, wenn genau
+dieser ESP32 erscheint. Die Datei liegt in <code>~/.config/systemd/user/esp32-datv-bake-gui.service</code>:</p>
+<pre><code># Geraet: AA:BB:CC:DD:EE:FF /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_AA:BB:CC:DD:EE:FF-if00
+[Unit]
+Description=ESP32 DATV-Bake: Bedienoberflaeche beim Einstecken starten
+
+[Service]
+ExecStart=/pfad/zu/bake_gui.py
+
+[Install]
+WantedBy=dev-serial-by\x2did-usb\x2dEspressif_USB_JTAG_serial_debug_unit_AA:BB:CC:DD:EE:FF\x2dif00.device</code></pre>
+<p>Von Hand geht dasselbe so:</p>
+<pre><code>systemctl --user status esp32-datv-bake-gui.service      # Zustand
+systemctl --user disable esp32-datv-bake-gui.service     # abschalten
+systemctl --user enable esp32-datv-bake-gui.service      # wieder einschalten
+journalctl --user -u esp32-datv-bake-gui.service         # Meldungen</code></pre>
+<h3>Was man wissen sollte</h3>
+<ul>
+  <li>Der Dienst gilt nur für die eingetragenen ESP32 (je MAC). Mehrere sind möglich: jeden einmal einstecken und installieren.</li>
+  <li>Die Oberfläche läuft nur einmal. Jeder Reset des ESP32 (zum Beispiel „Bake AN“) meldet ihn am USB neu an und zählt als
+      Einstecken; läuft das Fenster schon, wird es nur nach vorn geholt.</li>
+  <li>Der Dienst startet nur in einer angemeldeten grafischen Sitzung, weil er deren Anzeige braucht.</li>
+  <li>Wird der Ordner mit <code>bake_gui.py</code> verschoben, den Autostart neu installieren: der Pfad steht in der Dienst-Datei.</li>
+  <li>Beim Einstecken läuft auch die Bake von selbst an, wenn ein Loop im Flash liegt. Das macht die Firmware, nicht der Dienst.</li>
+</ul>
+
+<h2 id="flash">Was in den Flash passt</h2>
+<p>Die Daten-Partition fasst rund 12,3 Millionen Symbole. Daraus ergibt sich die längste Loop-Dauer je Symbolrate:</p>
+<div class="rahmen">
+<table>
+<tr><th>Symbolrate</th><th>längster Loop</th><th>Bild</th></tr>
+<tr><td>333 kS/s (333 333 S/s)</td><td>36 s</td><td>480 Pixel, 15 Bilder/s</td></tr>
+<tr><td>250 kS/s</td><td>49 s</td><td>480 Pixel, 15 Bilder/s</td></tr>
+<tr><td>125 kS/s</td><td>98 s</td><td rowspan="4">je nach Videobitrate; unter 100 kb/s Video 320 Pixel und 5 Bilder/s</td></tr>
+<tr><td>100 kS/s</td><td>123 s</td></tr>
+<tr><td>50 kS/s</td><td>246 s</td></tr>
+<tr><td>40 kS/s</td><td>307 s</td></tr>
+</table>
+</div>
+<p>Die Symbolrate des ESP32 ist 160 MHz geteilt durch eine ganze Zahl: 333 kS/s sind genau 333 333 S/s.</p>
+
+<h2 id="empfang">Empfänger einstellen</h2>
+<ul>
+  <li>DVB-S2, QPSK, Roll-off 0,35, Piloten an; Frequenz, Symbolrate, FEC und Frame-Größe wie im Loop.</li>
+  <li>Empfang bestätigt mit longmynd bei 333 kS/s. Ein Versuch mit 50 kS/s wurde nicht dekodiert; die Ursache ist nicht geklärt.</li>
+  <li>Sender und Empfänger haben zusammen eine Frequenzablage, siehe <a href="#gui">Sendefrequenz und Ablage</a>.</li>
+</ul>
+
+<h2 id="hinweise">Hinweise und Fehlersuche</h2>
+<ul>
+  <li><b>Pegel:</b> <code>amp</code> ist die DAC-Aussteuerung (1–480), keine Leistung: Pegel = 20·log10(amp / 300) dB. Über etwa 430 komprimiert der Ausgang.</li>
+  <li><b>Frequenz:</b> Die Firmware lässt 2300–2450 MHz zu; das 13-cm-Amateurfunkband beginnt bei 2320 MHz.</li>
+  <li><b>Jedes Zeichen stoppt die Bake:</b> Alles, was der PC über USB schickt, hält sie an. Nach einem gültigen Befehl bleibt sie bis zum Reset aus (außer nach <code>BDC</code>); <code>./bake_an.sh</code> schaltet sie wieder ein.</li>
+  <li><b>Kein Loop:</b> Nach dem Flashen der Firmware ist kein Loop im ESP32 (<code>VIDEO none</code>, <code>ERR beacon no loop</code>): mit <code>./bake_schreiben.sh</code> einspielen.</li>
+  <li><b>Download-Modus:</b> Meldet der ESP32 <code>waiting for download</code> oder antwortet er nicht, hängt er im ROM-Download-Modus: <code>./c3_reset.sh</code>.
+      Das passierte nach einem Reset per RTS-Impuls; die Skripte nehmen deshalb den Watchdog-Reset von esptool.</li>
+  <li><b>Port belegt:</b> Nur ein Programm kann den Port benutzen. Die Skripte melden, wenn ein anderes ihn offen hat.</li>
+  <li><b>Gerät nicht gefunden:</b> <code>ls /dev/serial/by-id/</code> zeigt, ob der ESP32 da ist. Sonst <code>C3_PORT=/dev/ttyACM0</code> vor den Befehl setzen.</li>
+</ul>
+
+<h2 id="dateien">Dateien</h2>
+<div class="rahmen">
+<table>
+<tr><th>Datei</th><th>Inhalt</th></tr>
+<tr><td><code>station.conf</code></td><td>Stationsdaten (aus <code>station.conf.beispiel</code>); bleibt lokal.</td></tr>
+<tr><td><code>gui.conf</code></td><td>Eingaben der Oberfläche, Verlauf der Verzeichnisse, Ablage je MAC; bleibt lokal.</td></tr>
+<tr><td><code>loops/</code></td><td>Erzeugte Loops (<code>.bin</code>), daneben der Transportstrom zum Ansehen (<code>ffplay loops/….bin.ts</code>) und
+  <code>aktuell.conf</code> mit den Werten des zuletzt geschriebenen Loops.</td></tr>
+<tr><td><code>media/</code></td><td>Erzeugte Videos und Testbilder.</td></tr>
+</table>
+</div>
+<p>Diese vier stehen in <code>.gitignore</code>.</p>
+
+<p class="unter">Die Werkzeuge rufen die Programme von ok1cdj nur auf und enthalten keinen Code daraus. Firmware und ESP32-ATV stehen unter ihren eigenen Lizenzen. Diese Werkzeuge stehen unter der MIT-Lizenz (Datei <code>LICENSE</code>).</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,17 @@
+./bake_gui.py	# Bedienoberflaeche: Status, an/aus, QO-100-Raster, Loop aus Verzeichnis bauen, Loops schreiben, Autostart-Dienst
+./bake.sh hilfe	# Sammelbefehl, alle Unterbefehle zeigen
+./bake.sh status	# Zustand: an / aus / kein Loop
+./bake.sh an	# Sender an (ESP32 neu starten)
+./bake.sh aus	# Sender aus bis zum naechsten Reset
+./bake.sh freq 2345	# Frequenz der Bake aendern (baut neu und schreibt)
+./bake.sh pegel 300	# Pegel der Bake aendern
+./bake_neu.sh -h	# Loop aus einem Video bauen und schreiben, alle Optionen
+./bake_video.sh	# Testbild-Video mit den Stationsdaten aus station.conf
+./bake_video.sh -V ~/Bilder/bake -k -d 10	# Bildfolge aus einem Verzeichnis, Testbild vorweg, 10 s je Bild
+./bake_video.sh -V ~/Bilder/bake -u "N0CALL JO00AA" -w	# Bildfolge mit Text unten, gleich in den ESP32 schreiben
+./bake_schreiben.sh loops/DATEI.bin	# fertigen Loop schreiben
+./schreibe_letzten_loop.sh	# neueste Loop-Datei schreiben (-n: nur anzeigen)
+./c3_reset.sh	# ESP32 neu starten, auch aus dem Download-Modus
+./cmd_esp32_DATV.sh -h	# alle Firmware-Befehle (INFO HEAP PA BDC VIDW QPSKT PSK8T A16T A32T)
+./cmd_esp32_DATV.sh -a heap	# freier Speicher, danach Bake wieder an
+xdg-open doku.html	# Dokumentation

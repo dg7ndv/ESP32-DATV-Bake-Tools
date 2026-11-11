@@ -1,0 +1,13 @@
+# Stationsdaten fuer das Baken-Testbild (./bake_video.sh) und das Rufzeichen im Loop (./bake_neu.sh).
+# Nach station.conf kopieren und anpassen:  cp station.conf.beispiel station.conf
+# Leere Felder erscheinen nicht im Bild. Optionen auf der Kommandozeile (-c, -l, -x, -i) gehen vor.
+CALL="N0CALL"
+LOC="JO00AA"
+STADT=""
+NAME=""
+TX="ESP32-C3 direkt"                       # Sender / Leistung
+EQUIPMENT=""                               # z. B. PA, Antenne, Transverter
+SPIEGEL=""                                 # Spiegelgroesse, z. B. "1.2 m"
+TEXT="13 cm DATV Bake"                     # freie Zeile
+INFO=""                                    # zweite freie Zeile; die Oberflaeche blendet sie unten in jedes Bild ein
+UNTEN=""                                   # Text unten in jedem Bild der Bildfolge (Kommandozeile); leer = keine Einblendung

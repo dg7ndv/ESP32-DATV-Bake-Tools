@@ -1,0 +1,7 @@
+station.conf
+gui.conf
+loops/
+media/
+*.bin
+*.ts
+__pycache__/
