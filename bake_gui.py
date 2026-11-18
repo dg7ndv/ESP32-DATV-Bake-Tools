@@ -37,6 +37,7 @@ from tkinter import filedialog, messagebox, ttk
 HIER = os.path.dirname(os.path.abspath(__file__))
 CONF = os.path.join(HIER, "gui.conf")
 STATION = os.path.join(HIER, "station.conf")
+GITHUB = "https://github.com/dg7ndv/ESP32-DATV-Bake-Tools"
 MUSTER = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*-if00"   # der Stern ist die MAC
 DIENST = "esp32-datv-bake-gui.service"                        # systemd-Benutzerdienst: Start beim Einstecken
 EINHEIT = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "systemd", "user", DIENST)
@@ -118,21 +119,24 @@ def finde_geraet():
     return None, None
 
 
-def lies_info():
-    """INFO aus station.conf, so wie die Shell-Skripte sie lesen."""
-    r = subprocess.run(["bash", "-c", 'source "$1" && printf %s "$INFO"', "-", STATION], capture_output=True, text=True)
+def lies_info(feld="INFO"):
+    """INFO (oder ein anderes Feld) aus station.conf, so wie die Shell-Skripte es lesen."""
+    r = subprocess.run(["bash", "-c", 'source "$1" && printf %s "${!2}"', "-", STATION, feld], capture_output=True, text=True)
     return r.stdout if r.returncode == 0 else ""
 
 
-def schreibe_info(text):
-    """INFO="..." in station.conf ersetzen (Kommentar dahinter bleibt), sonst anhaengen. Liefert False, wenn es nicht ging."""
+def schreibe_info(text, feld="INFO"):
+    """FELD="..." in station.conf ersetzen (Kommentar dahinter bleibt), sonst anhaengen. Liefert False, wenn es nicht ging."""
     wert = re.sub(r'([\\"$`])', r"\\\1", text)                 # in doppelten Anfuehrungszeichen schuetzen
     try:
-        with open(STATION) as f:
+        vorlage = STATION if os.path.exists(STATION) else STATION + ".beispiel"   # erster Start: Vorlage nehmen
+        with open(vorlage) as f:
             alt = f.read()
-        neu, n = re.subn(r'^INFO=("(?:[^"\\]|\\.)*"|\S*)', lambda m: f'INFO="{wert}"', alt, count=1, flags=re.M)
+        if vorlage != STATION:
+            open(STATION, "w").close()
+        neu, n = re.subn(rf'^{feld}=("(?:[^"\\]|\\.)*"|\S*)', lambda m: f'{feld}="{wert}"', alt, count=1, flags=re.M)
         if not n:
-            neu = alt.rstrip("\n") + f'\nINFO="{wert}"\n'
+            neu = alt.rstrip("\n") + f'\n{feld}="{wert}"\n'
         if neu != alt:
             with open(STATION, "w") as f:
                 f.write(neu)
@@ -166,6 +170,8 @@ class Gui(tk.Tk):
         leiste.add_cascade(label="Dienst", menu=dienst)
         hilfe = tk.Menu(leiste, tearoff=0)
         hilfe.add_command(label="Dokumentation", command=lambda: subprocess.Popen(["xdg-open", os.path.join(HIER, "doku.html")]))
+        hilfe.add_command(label="Projekt auf GitHub (" + GITHUB.split("//")[1] + ")",
+                          command=lambda: subprocess.Popen(["xdg-open", GITHUB]))
         leiste.add_cascade(label="Hilfe", menu=hilfe)
         self.configure(menu=leiste)
         self.conf = lade_conf()
@@ -174,6 +180,17 @@ class Gui(tk.Tk):
         self.steckt = None
         self.port = self.mac = None
         self.knoepfe = []
+
+        kopf = ttk.Frame(self)
+        kopf.pack(fill="x", padx=8, pady=(6, 0))
+        ttk.Label(kopf, text="Rufzeichen").pack(side="left", padx=(6, 4))
+        self.call = tk.StringVar(value=lies_info("CALL"))     # CALL aus station.conf, wird dorthin zurueckgeschrieben
+        e = ttk.Entry(kopf, textvariable=self.call, width=12, font=("TkDefaultFont", 13, "bold"))
+        e.pack(side="left")
+        for ereignis in ("<FocusOut>", "<Return>"):
+            e.bind(ereignis, lambda ev: self.speichere_call())
+        ttk.Label(kopf, text="steht im Testbild und im Loop (CALL in station.conf)").pack(side="left", padx=8)
+        self.zeige_titel()
 
         oben = ttk.LabelFrame(self, text="Geraet und Bake")
         oben.pack(fill="x", padx=8, pady=4)
@@ -582,6 +599,16 @@ class Gui(tk.Tk):
     def speichere_info(self):
         if self.info.get() != lies_info() and not schreibe_info(self.info.get()):
             self.schreibe("station.conf liess sich nicht schreiben: der Text gilt nur fuer diesen Lauf.\n")
+
+    def zeige_titel(self):
+        self.title("ESP32-C3 DATV-Bake" + (" – " + self.call.get() if self.call.get() else ""))
+
+    def speichere_call(self):
+        call = self.call.get().strip().upper()
+        self.call.set(call)
+        self.zeige_titel()
+        if call != lies_info("CALL") and not schreibe_info(call, "CALL"):
+            self.schreibe("station.conf liess sich nicht schreiben: das Rufzeichen gilt nicht fuer den Loop.\n")
 
     def waehle(self):
         verz = filedialog.askdirectory(initialdir=self.v["verz"].get() or HIER, title="Verzeichnis mit Bildern / Videos")
