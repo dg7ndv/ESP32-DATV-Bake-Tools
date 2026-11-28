@@ -52,6 +52,7 @@ und Aussendung ist der Betreiber verantwortlich.</p>
   <li><a href="#skripte">Die Skripte</a></li>
   <li><a href="#video">Eigenes Video, Testbild, Bildfolge</a></li>
   <li><a href="#gui">Bedienoberfläche</a></li>
+  <li><a href="#api">Fernsteuerung (API)</a></li>
   <li><a href="#autostart">USB-Autostart (Dienst)</a></li>
   <li><a href="#flash">Was in den Flash passt</a></li>
   <li><a href="#empfang">Empfänger einstellen</a></li>
@@ -149,7 +150,8 @@ Protokoll unten im Fenster.</p>
 <h3>Rufzeichen und Hilfe</h3>
 <ul>
   <li>Ganz oben steht das Rufzeichen (<code>CALL</code> aus <code>station.conf</code>). Das Feld ist editierbar und schreibt Änderungen in die Datei zurück; das Rufzeichen steht auch im Fenstertitel. Es gilt für das Testbild und für den nächsten gebauten Loop.</li>
-  <li>Menü <b>Hilfe</b>: öffnet diese Dokumentation oder das Projekt auf <a href="https://github.com/dg7ndv/ESP32-DATV-Bake-Tools">GitHub</a>.</li>
+  <li>Menü <b>Hilfe</b>: öffnet diese Dokumentation, zeigt mit <b>Fernsteuerung (API): Befehle</b> Adresse, Zustand und alle
+    Befehle der <a href="#api">Fern-API</a> (mit dem Namen dieses Rechners schon eingesetzt), oder öffnet das Projekt auf <a href="https://github.com/dg7ndv/ESP32-DATV-Bake-Tools">GitHub</a>.</li>
 </ul>
 <h3>Gerät und Bake</h3>
 <ul>
@@ -183,6 +185,47 @@ Protokoll unten im Fenster.</p>
   <li>Doppelklick oder „Schreiben + Start“ überträgt den Loop und startet die Bake.</li>
 </ul>
 <p>Die Eingaben stehen in <code>gui.conf</code> (JSON) neben dem Skript.</p>
+
+<h2 id="api">Fernsteuerung (API)</h2>
+<p>Solange die Oberfläche läuft, nimmt sie Befehle per HTTP an: Port 8120 (<code>"api_port"</code> in <code>gui.conf</code>,
+<code>0</code> schaltet die API ab). Angenommen werden nur Anfragen aus dem eigenen Netz (private Adressen und localhost);
+ein Kennwort gibt es nicht. Wer im Netz ist, kann also den Sender einschalten. Die Befehle laufen über dieselben Wege
+wie die Knöpfe; das Fenster zeigt sie im Protokoll mit „Fern-API: …“.</p>
+<pre><code>./bake_api.sh status                       # Zustand als JSON
+./bake_api.sh -H rechner kanal N2          # QO-100-Kanal waehlen (W1..W3, N1..N14, 1..27)
+./bake_api.sh set amp=300 ablage=174       # Felder setzen: freq amp baud fec ablage sek verz call info
+./bake_api.sh loops                        # vorhandene Loops
+./bake_api.sh schreiben loops/loop_....bin # Loop schreiben und starten, wartet und zeigt das Protokoll
+./bake_api.sh an | aus | abfragen          # Bake ein / aus / Zustand am C3 abfragen
+./bake_api.sh bauen_schreiben              # Loop aus dem eingestellten Verzeichnis bauen und schreiben
+./bake_api.sh hilfe                        # alle Befehle der API</code></pre>
+<p>Alle Befehle auf einen Blick (Menü <b>Hilfe → Fernsteuerung (API): Befehle</b> zeigt dieselbe Übersicht mit der Adresse dieses Rechners):</p>
+<table>
+<tr><th>API (GET oder POST)</th><th><code>bake_api.sh</code></th><th>Wirkung</th></tr>
+<tr><td><code>/status</code></td><td><code>status</code></td><td>Gerät, Bake-Zustand, Frequenz, Ablage, Loop-Frequenz, Kanal, Pegel, Symbolrate, FEC, Verzeichnis, Rufzeichen, Autostart, <code>laeuft</code></td></tr>
+<tr><td><code>/an</code></td><td><code>an</code></td><td>Bake ein (C3-Neustart, sendet den Loop im Flash)</td></tr>
+<tr><td><code>/aus</code></td><td><code>aus</code></td><td>Bake aus bis zum nächsten Reset</td></tr>
+<tr><td><code>/abfragen</code></td><td><code>abfragen</code></td><td>Zustand am C3 abfragen (hält eine laufende Bake 5 s an)</td></tr>
+<tr><td><code>/kanal/N2</code></td><td><code>kanal N2</code></td><td>QO-100-Kanal wählen: W1–W3, N1–N14, 1–27; setzt die Sendefrequenz</td></tr>
+<tr><td><code>/set?feld=wert&amp;…</code></td><td><code>set feld=wert …</code></td><td>Felder setzen: <code>freq</code> (Sendefrequenz MHz), <code>amp</code>, <code>baud</code>, <code>fec</code>, <code>ablage</code> (kHz), <code>sek</code>, <code>verz</code>, <code>call</code>, <code>info</code></td></tr>
+<tr><td><code>/loops</code></td><td><code>loops</code></td><td>vorhandene Loops mit MHz, Pegel, S/s, Länge; <code>zuletzt</code> = zuletzt geschrieben</td></tr>
+<tr><td><code>/schreiben/DATEI</code></td><td><code>schreiben DATEI</code></td><td>Loop schreiben und starten; DATEI wie in <code>/loops</code></td></tr>
+<tr><td><code>/bauen</code></td><td><code>bauen</code></td><td>Loop aus dem eingestellten Verzeichnis bauen</td></tr>
+<tr><td><code>/bauen_schreiben</code></td><td><code>bauen_schreiben</code></td><td>bauen und in den C3 schreiben</td></tr>
+<tr><td><code>/log?ab=N</code></td><td><code>log</code></td><td>Protokollzeilen ab Nummer N</td></tr>
+<tr><td><code>/hilfe</code></td><td><code>hilfe</code></td><td>Befehlsliste als Text</td></tr>
+</table>
+<p>Ohne das Skript, mit curl:</p>
+<pre><code>curl http://rechner:8120/status
+curl -X POST http://rechner:8120/an
+curl "http://rechner:8120/set?freq=2403.75&amp;amp=480"</code></pre>
+<ul>
+  <li>Antwort immer JSON mit <code>"ok"</code>; bei Fehlern steht der Grund in <code>"fehler"</code> (HTTP 409, unbekannter Befehl 404).</li>
+  <li>Befehle, die ein Skript starten (<code>an</code>, <code>aus</code>, <code>abfragen</code>, <code>schreiben</code>, <code>bauen</code>…), antworten sofort;
+    fertig sind sie, wenn <code>/status</code> <code>"laeuft": false</code> meldet. <code>bake_api.sh</code> wartet darauf selbst.</li>
+  <li><code>/log?ab=N</code> liefert die Protokollzeilen ab Nummer N und in <code>"naechste"</code> die Nummer für den nächsten Abruf.</li>
+  <li>Rechner für <code>bake_api.sh</code>: <code>-H RECHNER[:PORT]</code> oder Umgebungsvariable <code>BAKE_API</code>, sonst <code>localhost:8120</code>.</li>
+</ul>
 
 <h2 id="autostart">USB-Autostart (Dienst)</h2>
 <p>Die Oberfläche kann von selbst starten, sobald der ESP32 eingesteckt wird. Dafür richtet sie einen systemd-Benutzerdienst ein;
@@ -260,6 +303,7 @@ journalctl --user -u esp32-datv-bake-gui.service         # Meldungen</code></pre
 <div class="rahmen">
 <table>
 <tr><th>Datei</th><th>Inhalt</th></tr>
+<tr><td><code>bake_api.sh</code></td><td>Fernsteuerung der Oberfläche über ihre HTTP-API, siehe <a href="#api">Fernsteuerung</a>.</td></tr>
 <tr><td><code>station.conf</code></td><td>Stationsdaten (aus <code>station.conf.beispiel</code>); bleibt lokal.</td></tr>
 <tr><td><code>gui.conf</code></td><td>Eingaben der Oberfläche, Verlauf der Verzeichnisse, Ablage je MAC; bleibt lokal.</td></tr>
 <tr><td><code>loops/</code></td><td>Erzeugte Loops (<code>.bin</code>), daneben der Transportstrom zum Ansehen (<code>ffplay loops/….bin.ts</code>) und

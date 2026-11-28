@@ -18,9 +18,14 @@ Menue "Dienst": richtet einen systemd-Benutzerdienst ein (esp32-datv-bake-gui.se
 startet, sobald der gerade eingesteckte ESP32 wieder eingesteckt wird. Der Dienst haengt an der Geraete-Einheit des
 seriellen Ports (/dev/serial/by-id/..., enthaelt die MAC) und gilt nur fuer die dort eingetragenen ESP32.
 Die Oberflaeche laeuft nur einmal; ein zweiter Start holt das vorhandene Fenster nach vorn.
+
+Fern-API: solange das Fenster laeuft, nimmt es Befehle per HTTP an (Port 8120, "api_port" in gui.conf, 0 = aus), nur
+aus dem eigenen Netz (private Adressen und localhost). Beispiel: curl http://RECHNER:8120/status, /an, /aus,
+/kanal/N2, /schreiben/loops/....bin; alle Befehle: curl http://RECHNER:8120/hilfe oder ./bake_api.sh hilfe.
 """
 import fcntl
 import glob
+import ipaddress
 import json
 import os
 import queue
@@ -32,6 +37,8 @@ import sys
 import threading
 import time
 import tkinter as tk
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tkinter import filedialog, messagebox, ttk
 
 HIER = os.path.dirname(os.path.abspath(__file__))
@@ -45,7 +52,8 @@ SYMBOLE = 12_300_000                                          # so viele Symbole
 RATEN = [333333, 250000, 125000, 100000, 50000, 40000]
 QO_DL = 8089.5                                                # MHz: Downlink = Uplink + 8089,5
 STANDARD = {"verz": "", "sek": "20", "kennung": True, "freq": "2345.000", "ablage": "0", "amp": "480", "baud": "333333",
-            "fec": "3/4", "zuletzt": "", "verlauf": [], "unten_an": True, "ablagen": {}}   # ablagen: MAC -> kHz
+            "fec": "3/4", "zuletzt": "", "verlauf": [], "unten_an": True, "ablagen": {},   # ablagen: MAC -> kHz
+            "api_port": 8120}                                 # Fern-API (HTTP), 0 = aus
 # QO-100 Breitband-Transponder, Uplink (BATC-Bandplan): (Name, Mitte MHz, Breite MHz, Zeile, Symbolraten)
 KANAELE = ([(f"W{n + 1}", 2403.75 + 1.5 * n, 1.30, 0, "1 MS/s (im Loop hoechstens 333 kS/s)") for n in range(3)]
            + [(f"N{n + 1}", 2403.25 + 0.5 * n, 0.42, 1, "250-500 kS/s") for n in range(14)]
@@ -156,6 +164,21 @@ def loop_kopf(pfad):
     return {"freq": khz / 1000, "amp": amp, "baud": baud, "sek": symbole / baud if baud else 0}
 
 
+API_HILFE = """Fern-API der Bake-Oberflaeche (GET oder POST, Antwort JSON)
+  /status                  Geraet, Bake-Zustand, Einstellungen, laeuft (ein Skript arbeitet gerade)
+  /abfragen                Bake-Zustand am C3 abfragen (bake_status.sh, haelt eine laufende Bake 5 s an)
+  /an   /aus               Bake ein (C3-Neustart) / aus bis zum naechsten Reset
+  /kanal/NAME              QO-100-Kanal waehlen: W1..W3, N1..N14, 1..27 (setzt die Sendefrequenz)
+  /set?freq=2403.75&amp=300&baud=333333&fec=3/4&ablage=174&sek=20&verz=PFAD&call=N0CALL&info=TEXT
+                           Felder setzen (nur die genannten); Frequenz = Sendefrequenz, Ablage in kHz
+  /loops                   vorhandene Loops (Datei, MHz, Pegel, S/s, Sekunden)
+  /schreiben/DATEI         Loop schreiben und starten, DATEI wie in /loops (z. B. loops/loop_....bin)
+  /bauen   /bauen_schreiben  Loop aus dem eingestellten Verzeichnis bauen (und schreiben)
+  /log?ab=N                Protokollzeilen ab Nummer N
+  /hilfe                   dieser Text
+Befehle, die ein Skript starten, antworten sofort ("gestartet"); fertig ist es, wenn /status laeuft=false meldet."""
+
+
 class Gui(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -170,6 +193,7 @@ class Gui(tk.Tk):
         leiste.add_cascade(label="Dienst", menu=dienst)
         hilfe = tk.Menu(leiste, tearoff=0)
         hilfe.add_command(label="Dokumentation", command=lambda: subprocess.Popen(["xdg-open", os.path.join(HIER, "doku.html")]))
+        hilfe.add_command(label="Fernsteuerung (API): Befehle ...", command=self.api_hilfe)
         hilfe.add_command(label="Projekt auf GitHub (" + GITHUB.split("//")[1] + ")",
                           command=lambda: subprocess.Popen(["xdg-open", GITHUB]))
         leiste.add_cascade(label="Hilfe", menu=hilfe)
@@ -180,6 +204,10 @@ class Gui(tk.Tk):
         self.steckt = None
         self.port = self.mac = None
         self.knoepfe = []
+        self.zeilen, self.zeilen_weg = [], 0                  # Protokoll fuer /log (zeilen_weg: schon verworfene)
+        self.api_aufruf = False                               # gerade laeuft ein API-Befehl (keine Dialoge)
+        self.api_fehler = None
+        self.api_auftraege = queue.Queue()                    # (Funktion, Ergebnis-Dict, Event) aus dem HTTP-Thread
 
         kopf = ttk.Frame(self)
         kopf.pack(fill="x", padx=8, pady=(6, 0))
@@ -311,13 +339,25 @@ class Gui(tk.Tk):
         self.zeige_loops()
         self.zeige_platz()
         self.takt()
+        self.starte_api()
 
     # ---------- Anzeige ----------
     def schreibe(self, text):
+        self.zeilen += text.splitlines()
+        if len(self.zeilen) > 5000:                           # die aeltesten wegwerfen, Nummern bleiben gueltig
+            self.zeilen_weg += len(self.zeilen) - 4000
+            del self.zeilen[:-4000]
         self.log.configure(state="normal")
         self.log.insert("end", text)
         self.log.see("end")
         self.log.configure(state="disabled")
+
+    def melde(self, art, text):
+        """Hinweis an den Bediener: als Dialog, bei einem API-Befehl als Fehlertext der Antwort."""
+        if self.api_aufruf:
+            self.api_fehler = text
+        else:
+            getattr(messagebox, art)("Bake", text)
 
     def setze_bake(self, text, farbe):
         self.bake.configure(text=text, fg=farbe)
@@ -429,7 +469,7 @@ class Gui(tk.Tk):
         else:
             port = next((q for q in glob.glob(MUSTER) if self.mac and self.mac in q.upper()), None)
             if not port:
-                messagebox.showwarning("Bake", "Dafuer muss der ESP32 eingesteckt sein (der Dienst merkt sich seine MAC).")
+                self.melde("showwarning", "Dafuer muss der ESP32 eingesteckt sein (der Dienst merkt sich seine MAC).")
                 return
             if an:
                 geraete[self.mac] = port
@@ -458,6 +498,18 @@ class Gui(tk.Tk):
             self.attributes("-topmost", True)
             self.after(500, lambda: self.attributes("-topmost", False))
             self.schreibe(f"[{time.strftime('%H:%M:%S')}] Die Oberflaeche laeuft schon: Fenster nach vorn geholt.\n")
+        while not self.api_auftraege.empty():
+            tun, ergebnis, fertig = self.api_auftraege.get()
+            self.api_aufruf, self.api_fehler = True, None
+            try:
+                ergebnis.update(tun() or {})
+                if self.api_fehler:
+                    ergebnis.update(ok=False, fehler=self.api_fehler)
+            except Exception as e:                            # Fehler im Befehl: an den Aufrufer, Fenster laeuft weiter
+                ergebnis.update(ok=False, fehler=f"{type(e).__name__}: {e}")
+            finally:
+                self.api_aufruf = False
+                fertig.set()
         port, mac = finde_geraet()
         steckt = port is not None
         if mac and mac != self.mac:                           # ein (anderer) ESP32: seine gemerkte Ablage einstellen
@@ -517,9 +569,10 @@ class Gui(tk.Tk):
     def starte(self, schritte, danach=None):
         """schritte: Liste von Befehlen (oder Funktionen, die einen Befehl liefern); nacheinander, bis einer scheitert."""
         if self.laeuft:
+            self.api_fehler = self.api_fehler or "Es laeuft gerade ein anderes Skript."
             return
         if not finde_geraet()[0] and any(not callable(s) and "bake_video" not in s[0] for s in schritte[:1]):
-            messagebox.showwarning("Bake", "Der C3 ist nicht eingesteckt.")
+            self.melde("showwarning", "Der C3 ist nicht eingesteckt.")
             return
         self.laeuft = True
         for b in self.knoepfe:
@@ -630,14 +683,14 @@ class Gui(tk.Tk):
             if not (1 <= sek <= 300 and 1 <= amp <= 480 and 2300 <= freq <= 2450):
                 raise ValueError
         except (ValueError, TypeError):
-            messagebox.showerror("Bake", "Bitte pruefen: Sekunden 1..300, Pegel 1..480, Frequenz 2300..2450 MHz (Dezimalpunkt), Ablage in kHz.")
+            self.melde("showerror", "Bitte pruefen: Sekunden 1..300, Pegel 1..480, Frequenz 2300..2450 MHz (Dezimalpunkt), Ablage in kHz.")
             return
         freq = f"{freq:.3f}".rstrip("0").rstrip(".")           # Loop-Frequenz, z. B. 2344.826 oder 2345
         # gewaehlter QO-100-Kanal fuer den Dateinamen: N2, W1, schmale Kanaele als K20; leer, wenn die Frequenz nicht dazu passt
         kanal = next((("K" if k[0].isdigit() else "") + k[0] + "_" for k in KANAELE
                       if k[0] == self.kanal and abs(k[1] - float(self.v["freq"].get())) < 0.0005), "")
         if not os.path.isdir(verz):
-            messagebox.showerror("Bake", f"Verzeichnis nicht gefunden:\n{verz}")
+            self.melde("showerror", f"Verzeichnis nicht gefunden:\n{verz}")
             return
         self.merke(verz)
         name = re.sub(r"[^A-Za-z0-9_-]", "_", os.path.basename(verz))
@@ -665,10 +718,10 @@ class Gui(tk.Tk):
                                    "-u", self.info.get().strip() if self.unten_an.get() else "")
         self.starte([video_befehl, loop_befehl], fertig)
 
-    def schreiben(self):
-        wahl = self.liste.selection()
+    def schreiben(self, datei=None):
+        wahl = [os.path.join(HIER, datei)] if datei else self.liste.selection()
         if not wahl:
-            messagebox.showinfo("Bake", "Erst einen Loop in der Liste anklicken.")
+            self.melde("showinfo", "Erst einen Loop in der Liste anklicken.")
             return
         pfad = wahl[0]
 
@@ -677,6 +730,170 @@ class Gui(tk.Tk):
             self.speichere()
 
         self.starte([self.skript("bake_schreiben.sh", pfad)], fertig)
+
+
+    # ---------- Fern-API ----------
+    def api_hilfe(self):
+        """Hilfe-Fenster: Adresse, Zustand und alle Befehle der Fern-API."""
+        port = int(self.conf.get("api_port") or 0)
+        ips = subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split()
+        ips = [a for a in ips if ":" not in a][:1] or ["127.0.0.1"]   # die erste ist die Netzkarte, danach VM-/Docker-Bruecken
+        rechner = os.uname().nodename
+        if getattr(self, "api", None):
+            stand = (f"Die API laeuft auf Port {port}, erreichbar als http://{rechner}:{port}/ "
+                     f"oder {', '.join(f'http://{a}:{port}/' for a in ips)}")
+        elif port:
+            stand = f"Die API ist eingeschaltet (Port {port}), aber nicht gestartet: Port belegt? Siehe Protokoll."
+        else:
+            stand = 'Die API ist aus ("api_port": 0 in gui.conf). Einschalten: z. B. "api_port": 8120, Oberflaeche neu starten.'
+        text = f"""{stand}
+
+Nur aus dem eigenen Netz (private Adressen und localhost), ohne Kennwort: wer im Netz ist, kann den Sender
+einschalten. Abschalten: "api_port": 0 in gui.conf. Jeder Befehl erscheint hier im Protokoll als "Fern-API: ...".
+
+Befehlsskript (auf jedem Rechner im Netz, braucht curl und python3):
+  ./bake_api.sh -H {rechner} status                  Zustand als JSON
+  ./bake_api.sh -H {rechner} an | aus | abfragen     wartet, bis das Skript fertig ist, zeigt das Protokoll
+  ./bake_api.sh -H {rechner} kanal N2                QO-100-Kanal waehlen
+  ./bake_api.sh -H {rechner} set amp=300 ablage=174  Felder setzen
+  ./bake_api.sh -H {rechner} loops                   vorhandene Loops
+  ./bake_api.sh -H {rechner} schreiben loops/X.bin   Loop schreiben und starten
+  ./bake_api.sh -H {rechner} bauen_schreiben         Loop aus dem eingestellten Verzeichnis bauen und schreiben
+  Rechner auch per BAKE_API={rechner}:{port or 8120}
+
+Ohne Skript, mit curl:
+  curl http://{rechner}:{port or 8120}/status
+  curl -X POST http://{rechner}:{port or 8120}/an
+  curl "http://{rechner}:{port or 8120}/set?freq=2403.75&amp=480"
+
+{API_HILFE}
+"""
+        w = tk.Toplevel(self)
+        w.title("Fernsteuerung (API)")
+        t = tk.Text(w, width=118, height=36, font=("DejaVu Sans Mono", 9), wrap="none")   # TkFixedFont ist hier nicht fest
+        t.insert("1.0", text)
+        t.configure(state="disabled")
+        t.pack(fill="both", expand=True, padx=8, pady=(8, 4))
+        unten = ttk.Frame(w)
+        unten.pack(fill="x", padx=8, pady=(0, 8))
+        ttk.Button(unten, text="Ausfuehrlich in der Dokumentation",
+                   command=lambda: subprocess.Popen(["xdg-open", "file://" + os.path.join(HIER, "doku.html") + "#api"])).pack(side="left")
+        ttk.Button(unten, text="Schliessen", command=w.destroy).pack(side="right")
+
+    def starte_api(self):
+        port = int(self.conf.get("api_port") or 0)
+        if not port:
+            return
+        gui = self
+
+        class Anfrage(BaseHTTPRequestHandler):
+            def log_message(self, *args):                     # kein Rauschen auf der Konsole
+                pass
+
+            def do_GET(self):
+                try:
+                    if not ipaddress.ip_address(self.client_address[0]).is_private:   # nur eigenes Netz / localhost
+                        return self.antworte(403, {"ok": False, "fehler": "nur aus dem eigenen Netz"})
+                except ValueError:
+                    return self.antworte(403, {"ok": False, "fehler": "unbekannte Adresse"})
+                teile = urllib.parse.urlsplit(self.path)
+                pfad = urllib.parse.unquote(teile.path).strip("/")
+                werte = {k: v[-1] for k, v in urllib.parse.parse_qs(teile.query).items()}
+                if self.command == "POST" and int(self.headers.get("Content-Length") or 0):
+                    roh = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8", "replace")
+                    try:
+                        werte.update(json.loads(roh))
+                    except ValueError:
+                        werte.update({k: v[-1] for k, v in urllib.parse.parse_qs(roh).items()})
+                if pfad in ("", "hilfe"):
+                    return self.antworte(200, API_HILFE + "\n", text=True)
+                ergebnis, fertig = {"ok": True}, threading.Event()
+                gui.api_auftraege.put((lambda: gui.api_befehl(pfad, werte), ergebnis, fertig))
+                if not fertig.wait(10):
+                    return self.antworte(504, {"ok": False, "fehler": "Oberflaeche antwortet nicht"})
+                self.antworte(404 if ergebnis.get("unbekannt") else 200 if ergebnis["ok"] else 409, ergebnis)
+
+            do_POST = do_GET
+
+            def antworte(self, code, daten, text=False):
+                roh = (daten if text else json.dumps(daten, ensure_ascii=False, indent=1) + "\n").encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "text/plain; charset=utf-8" if text else "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(roh)))
+                self.end_headers()
+                self.wfile.write(roh)
+
+        try:
+            self.api = ThreadingHTTPServer(("", port), Anfrage)
+        except OSError as e:
+            self.schreibe(f"Fern-API: Port {port} nicht frei ({e.strerror}), API aus.\n")
+            return
+        self.api.daemon_threads = True
+        threading.Thread(target=self.api.serve_forever, daemon=True).start()
+        self.schreibe(f"Fern-API auf Port {port} (nur eigenes Netz): curl http://{os.uname().nodename}:{port}/hilfe\n")
+
+    def api_status(self):
+        loop = self.loop_freq()
+        return {"steckt": bool(self.steckt), "port": self.port, "mac": self.mac, "bake": self.bake.cget("text"),
+                "laeuft": self.laeuft, "freq": self.v["freq"].get(), "ablage_khz": self.v["ablage"].get(),
+                "loop_freq": None if loop is None else round(loop, 3), "kanal": self.kanal, "amp": self.v["amp"].get(),
+                "baud": self.v["baud"].get(), "fec": self.v["fec"].get(), "sek": self.v["sek"].get(),
+                "verz": self.v["verz"].get(), "call": self.call.get(), "info": self.info.get(),
+                "zuletzt": os.path.relpath(self.conf["zuletzt"], HIER) if self.conf["zuletzt"] else "",
+                "autostart": self.auto_an, "log_zeilen": self.zeilen_weg + len(self.zeilen)}
+
+    def api_befehl(self, pfad, werte):
+        """Ein API-Befehl, im Tk-Thread. Liefert die Felder der Antwort."""
+        befehl, _, rest = pfad.partition("/")
+        if befehl == "status":
+            return self.api_status()
+        if befehl in ("abfragen", "an", "aus", "bauen", "bauen_schreiben", "schreiben"):
+            if befehl == "schreiben":
+                ziel = os.path.realpath(os.path.join(HIER, rest))
+                if not rest.endswith(".bin") or not ziel.startswith(HIER + os.sep) or not os.path.isfile(ziel):
+                    return {"ok": False, "fehler": f"Loop nicht gefunden: {rest or '(keiner genannt)'}"}
+            {"abfragen": self.status, "an": self.an, "aus": self.aus, "bauen": lambda: self.bauen(False),
+             "bauen_schreiben": lambda: self.bauen(True), "schreiben": lambda: self.schreiben(rest)}[befehl]()
+            if not self.laeuft and not self.api_fehler:
+                self.api_fehler = "nicht gestartet"
+            self.schreibe(f"[{time.strftime('%H:%M:%S')}] Fern-API: {pfad}\n")
+            return {"gestartet": befehl}
+        if befehl == "kanal":
+            n = next((i for i, k in enumerate(KANAELE) if k[0].upper() == rest.upper().lstrip("K") or k[0].upper() == rest.upper()), None)
+            if n is None:
+                return {"ok": False, "fehler": f"Kanal unbekannt: {rest} (W1..W3, N1..N14, 1..27)"}
+            self.waehle_kanal(n)
+            return self.api_status()
+        if befehl == "set":
+            erlaubt = {"freq", "amp", "baud", "fec", "ablage", "sek", "verz", "call", "info"}
+            falsch = set(werte) - erlaubt
+            if falsch:
+                return {"ok": False, "fehler": f"unbekannte Felder: {', '.join(sorted(falsch))}"}
+            for k, w in werte.items():
+                w = str(w)
+                if k == "call":
+                    self.call.set(w)
+                    self.speichere_call()
+                elif k == "info":
+                    self.info.set(w)
+                    self.speichere_info()
+                else:
+                    self.v[k].set(w)                          # der Kanal im Raster gilt nur, solange die Frequenz passt
+            if "ablage" in werte:
+                self.merke_ablage()
+            self.speichere()
+            return self.api_status()
+        if befehl == "loops":
+            liste = []
+            for iid in self.liste.get_children():
+                datei, mhz, amp, baud, sek, zeit = self.liste.item(iid, "values")
+                liste.append({"datei": datei, "mhz": float(mhz), "amp": int(amp), "baud": int(baud),
+                              "sek": int(sek.split()[0]), "erzeugt": zeit, "zuletzt": iid == self.conf["zuletzt"]})
+            return {"loops": liste}
+        if befehl == "log":
+            ab = max(int(werte.get("ab", 0) or 0), self.zeilen_weg)
+            return {"ab": ab, "zeilen": self.zeilen[ab - self.zeilen_weg:], "naechste": self.zeilen_weg + len(self.zeilen)}
+        return {"ok": False, "unbekannt": True, "fehler": f"unbekannter Befehl: {pfad} (siehe /hilfe)"}
 
 
 if __name__ == "__main__":

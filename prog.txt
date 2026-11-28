@@ -15,3 +15,4 @@
 ./cmd_esp32_DATV.sh -h	# alle Firmware-Befehle (INFO HEAP PA BDC VIDW QPSKT PSK8T A16T A32T)
 ./cmd_esp32_DATV.sh -a heap	# freier Speicher, danach Bake wieder an
 xdg-open doku.html	# Dokumentation
+./bake_api.sh	# Fernsteuerung der Bake-Oberflaeche ueber HTTP-API (Port 8120): status, an, aus, kanal N2, set, loops, schreiben, bauen
