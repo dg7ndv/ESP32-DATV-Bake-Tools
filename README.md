@@ -5,7 +5,7 @@ Skripte und eine Bedienoberfläche für die Stand-alone-DVB-S2-Bake auf dem ESP3
 
 Die Firmware sendet einen im Flash gespeicherten DVB-S2-Loop. Diese Werkzeuge bauen solche Loops aus Videos,
 Testbildern oder einem Ordner mit Bildern, schreiben sie in den ESP32 und schalten die Bake ein und aus.
-Die Firmware selbst wird nicht verändert.
+Die Firmware selbst wird nicht verändert; ein fertiges Firmware-Abbild lässt sich aber mit Sicherung einspielen.
 
 ![Bedienoberfläche](bilder/bake_gui.png)
 
@@ -13,6 +13,7 @@ Die Firmware selbst wird nicht verändert.
 - Bake steuern: `bake.sh an | aus | status | freq MHz | pegel AMP | ...`
 - alle Textbefehle der Firmware: `cmd_esp32_DATV.sh`
 - Bedienoberfläche mit QO-100-Raster, Frequenzablage je ESP32 (MAC) und USB-Autostart als systemd-Benutzerdienst: `bake_gui.py`
+- Firmware-Abbild schreiben mit Prüfung, Flash-Sicherung und Rückfrage, Einstellungen und Loop bleiben: `bake_firmware.sh` (`bake.sh firmware`)
 - Fernsteuerung der laufenden Oberfläche über eine HTTP-API (nur eigenes Netz) mit dem Befehlsskript `bake_api.sh`
 
 **Die ganze Dokumentation steht in [doku.html](doku.html)** (nach dem Klonen im Browser öffnen, in der Oberfläche

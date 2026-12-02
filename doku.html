@@ -53,6 +53,7 @@ und Aussendung ist der Betreiber verantwortlich.</p>
   <li><a href="#video">Eigenes Video, Testbild, Bildfolge</a></li>
   <li><a href="#gui">Bedienoberfläche</a></li>
   <li><a href="#api">Fernsteuerung (API)</a></li>
+  <li><a href="#firmware">Firmware schreiben</a></li>
   <li><a href="#autostart">USB-Autostart (Dienst)</a></li>
   <li><a href="#flash">Was in den Flash passt</a></li>
   <li><a href="#empfang">Empfänger einstellen</a></li>
@@ -227,6 +228,30 @@ curl "http://rechner:8120/set?freq=2403.75&amp;amp=480"</code></pre>
   <li>Rechner für <code>bake_api.sh</code>: <code>-H RECHNER[:PORT]</code> oder Umgebungsvariable <code>BAKE_API</code>, sonst <code>localhost:8120</code>.</li>
 </ul>
 
+<h2 id="firmware">Firmware schreiben</h2>
+<p><code>bake_firmware.sh</code> (oder <code>./bake.sh firmware</code>, Menü „Firmware“ der Oberfläche) schreibt ein fertiges
+Firmware-Gesamtabbild für Adresse <code>0x0</code> in den C3, z. B. <code>ESP32-DATV-SA-v0.3.0-sa.bin</code> aus den
+<a href="https://github.com/barisdinc/ESP32-DATV-SA/releases/latest">Releases von barisdinc/ESP32-DATV-SA</a>.
+Über die Fern-API geht das absichtlich nicht.</p>
+<ul>
+  <li><b>Prüfen:</b> Das Abbild muss für den ESP32-C3 gebaut sein (Chip-ID 5), eine Partitionstabelle bei <code>0x8000</code> und das Programm bei <code>0x10000</code> haben
+      und darf nicht über die Programm-Partition hinausreichen. Angezeigt werden Name, Version und Partitionen. <code>-n</code> prüft nur und berührt den C3 nicht.</li>
+  <li><b>Sichern:</b> Vor dem Schreiben wird immer der ganze Flash (4 MB) nach <code>sicherung/c3_MAC_DATUM.bin</code> gelesen.</li>
+  <li><b>Schreiben:</b> Nur Bootloader (<code>0x0</code>), Partitionstabelle (<code>0x8000</code>) und Programm (ab <code>0x10000</code>), kein Erase.
+      Einstellungen (NVS, <code>0x9000</code>) und Loop (Partition <code>video</code>, <code>0x110000</code>) bleiben erhalten.
+      Weicht die Partitionstabelle von der im C3 ab, bricht es ab; <code>-f</code> schreibt trotzdem.</li>
+  <li><b>Rückfrage:</b> Im Terminal muss <code>JA</code> eingegeben werden, die Oberfläche fragt per Dialog; <code>-y</code> überspringt die Frage.</li>
+  <li><b>Zurück:</b> <code>./bake.sh zurueck sicherung/c3_….bin</code> schreibt eine Sicherung komplett zurück (Firmware, Einstellungen, Loop).</li>
+  <li><b>Achtung:</b> Danach startet der C3 neu und sendet sofort. Eine frische Firmware ohne gespeicherte Einstellungen sendet ein Testbild auf 2300,500 MHz,
+      unterhalb des 13-cm-Bands (ab 2320 MHz). Antenne oder Abschluss anschließen. Auch <code>sichern</code> startet den C3 neu.</li>
+  <li>Die Bake-Werkzeuge (Loop schreiben, an/aus, Status) setzen die Stand-alone-Firmware von ok1cdj/barisdinc voraus. Die PC-gesteuerte Firmware
+      von SP8ESA (v0.1.1) lässt sich zwar ebenso schreiben, dann gehen aber nur <code>tx_dvbs.py</code> und dessen Oberfläche.</li>
+</ul>
+<pre>./bake.sh firmware -n ~/Downloads/ESP32-DATV-SA-v0.3.0-sa.bin   # nur prüfen
+./bake.sh firmware ~/Downloads/ESP32-DATV-SA-v0.3.0-sa.bin      # sichern, fragen, schreiben
+./bake.sh sichern
+./bake.sh zurueck sicherung/c3_AABBCCDDEEFF_20261202-120000.bin</pre>
+
 <h2 id="autostart">USB-Autostart (Dienst)</h2>
 <p>Die Oberfläche kann von selbst starten, sobald der ESP32 eingesteckt wird. Dafür richtet sie einen systemd-Benutzerdienst ein;
 <code>sudo</code> und udev-Regeln braucht es nicht.</p>
@@ -303,6 +328,9 @@ journalctl --user -u esp32-datv-bake-gui.service         # Meldungen</code></pre
 <div class="rahmen">
 <table>
 <tr><th>Datei</th><th>Inhalt</th></tr>
+<tr><td><code>icons/</code></td><td>Icon der Oberfläche (<code>bake_gui.svg</code>, <code>bake_gui.png</code>); auch Fenster-Icon. Desktop-Starter: <code>Icon=…/icons/bake_gui.png</code>, <code>StartupWMClass=Bake_gui</code>.</td></tr>
+<tr><td><code>bake_firmware.sh</code></td><td>Firmware schreiben mit Sicherung, Prüfung und Rückfrage, siehe <a href="#firmware">Firmware schreiben</a>.</td></tr>
+<tr><td><code>sicherung/</code></td><td>Flash-Sicherungen (4 MB je Datei) von <code>bake_firmware.sh</code>.</td></tr>
 <tr><td><code>bake_api.sh</code></td><td>Fernsteuerung der Oberfläche über ihre HTTP-API, siehe <a href="#api">Fernsteuerung</a>.</td></tr>
 <tr><td><code>station.conf</code></td><td>Stationsdaten (aus <code>station.conf.beispiel</code>); bleibt lokal.</td></tr>
 <tr><td><code>gui.conf</code></td><td>Eingaben der Oberfläche, Verlauf der Verzeichnisse, Ablage je MAC; bleibt lokal.</td></tr>

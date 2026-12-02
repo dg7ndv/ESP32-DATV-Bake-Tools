@@ -16,3 +16,4 @@
 ./cmd_esp32_DATV.sh -a heap	# freier Speicher, danach Bake wieder an
 xdg-open doku.html	# Dokumentation
 ./bake_api.sh	# Fernsteuerung der Bake-Oberflaeche ueber HTTP-API (Port 8120): status, an, aus, kanal N2, set, loops, schreiben, bauen
+./bake_firmware.sh	# Firmware in den C3 schreiben: prueft, sichert den Flash, schreibt ohne Erase (NVS und Loop bleiben), fragt nach

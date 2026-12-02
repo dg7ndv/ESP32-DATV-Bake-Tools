@@ -31,6 +31,11 @@
 #   bdc [...]              Traeger-Kalibrierung: ohne Argument anzeigen, LIST, GET f, i q, SAVE, PUT f i q, RESET, TEST on|off
 #   befehl TEXT            beliebigen Textbefehl an den C3 schicken
 #
+# Firmware (sichert vorher den ganzen Flash nach sicherung/; Einstellungen und Loop bleiben; fragt nach)
+#   firmware [-n] DATEI    Gesamtabbild fuer 0x0 schreiben (-n nur pruefen)   Achtung: sendet danach
+#   sichern                ganzen Flash (4 MB) sichern; der C3 startet danach neu, die Bake laeuft wieder
+#   zurueck SICHERUNG      Sicherung komplett zurueckschreiben                Achtung: sendet danach
+#
 # Testaussendung ohne Loop (Achtung: sendet; -t SEK = so lange auf die Antwort warten)
 #   qpskt|psk8t|a16t|a32t [-t SEK] f_MHz baud sps [amp [sekunden [if [target]]]]
 #
@@ -78,6 +83,9 @@ case $CMD in
     aktuell)    [ -f "$CONF" ] && cat "$CONF" || echo "Noch nichts gemerkt." ;;
     loops)      ls -lh "$HIER"/loops/*.bin "$HIER"/*.bin 2>/dev/null | awk '{print $5, $6, $7, $8, $9}' ;;
     schreiben)  brauche "schreiben DATEI" "$1"; exec "$HIER/bake_schreiben.sh" "$1" ;;
+    firmware)   brauche "firmware [-n] DATEI" "$1"; exec "$HIER/bake_firmware.sh" "$@" ;;
+    sichern)    exec "$HIER/bake_firmware.sh" sichern ;;
+    zurueck)    brauche "zurueck SICHERUNG" "$1"; exec "$HIER/bake_firmware.sh" zurueck "$1" ;;
     loeschen)   exec "$HIER/bake_aus.sh" --loeschen ;;
     info)       exec "$HIER/c3_befehl.sh" "${AN[@]}" INFO ;;
     heap)       exec "$HIER/c3_befehl.sh" "${AN[@]}" HEAP ;;

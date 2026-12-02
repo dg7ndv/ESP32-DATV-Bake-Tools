@@ -181,8 +181,12 @@ Befehle, die ein Skript starten, antworten sofort ("gestartet"); fertig ist es, 
 
 class Gui(tk.Tk):
     def __init__(self):
-        super().__init__()
+        super().__init__(className="bake_gui")                # WM_CLASS Bake_gui: passt zu StartupWMClass im Desktop-Starter
         self.title("ESP32-C3 DATV-Bake")
+        try:                                                  # Fenster-Icon, dasselbe wie der Desktop-Starter
+            self.iconphoto(True, tk.PhotoImage(file=os.path.join(HIER, "icons", "bake_gui.png")))
+        except tk.TclError:
+            pass
         leiste = tk.Menu(self)
         dienst = tk.Menu(leiste, tearoff=0)
         dienst.add_command(label="Autostart fuer den eingesteckten ESP32 installieren", command=lambda: self.dienst(True))
@@ -191,6 +195,11 @@ class Gui(tk.Tk):
         dienst.add_separator()
         dienst.add_command(label="Status des Dienstes", command=self.dienst_status)
         leiste.add_cascade(label="Dienst", menu=dienst)
+        fw = tk.Menu(leiste, tearoff=0)                       # nur hier, nicht ueber die Fern-API
+        fw.add_command(label="Firmware schreiben ...", command=self.firmware)
+        fw.add_command(label="Flash sichern", command=lambda: self.starte([self.skript("bake_firmware.sh", "sichern")]))
+        fw.add_command(label="Sicherung zurueckschreiben ...", command=self.firmware_zurueck)
+        leiste.add_cascade(label="Firmware", menu=fw)
         hilfe = tk.Menu(leiste, tearoff=0)
         hilfe.add_command(label="Dokumentation", command=lambda: subprocess.Popen(["xdg-open", os.path.join(HIER, "doku.html")]))
         hilfe.add_command(label="Fernsteuerung (API): Befehle ...", command=self.api_hilfe)
@@ -731,6 +740,30 @@ class Gui(tk.Tk):
 
         self.starte([self.skript("bake_schreiben.sh", pfad)], fertig)
 
+
+    # ---------- Firmware ----------
+    def firmware(self):
+        """Gesamtabbild waehlen, erst pruefen (-n), nach Rueckfrage sichern und schreiben."""
+        datei = filedialog.askopenfilename(title="Firmware-Gesamtabbild fuer Adresse 0x0", initialdir=os.path.expanduser("~/Downloads"),
+                                           filetypes=[("Firmware", "*.bin"), ("alle Dateien", "*")])
+        if not datei:
+            return
+
+        def fragen():
+            if messagebox.askyesno("Bake", f"{os.path.basename(datei)} in den C3 schreiben?\n\n"
+                                   "Vorher wird der ganze Flash nach sicherung/ gesichert. Einstellungen und Loop bleiben erhalten.\n"
+                                   "Danach startet der C3 neu und sendet sofort (Antenne oder Abschluss anschliessen).",
+                                   icon="warning", default="no"):
+                self.starte([self.skript("bake_firmware.sh", "-y", datei)])
+
+        self.starte([self.skript("bake_firmware.sh", "-n", datei)], fragen)
+
+    def firmware_zurueck(self):
+        datei = filedialog.askopenfilename(title="Sicherung zurueckschreiben", initialdir=os.path.join(HIER, "sicherung"),
+                                           filetypes=[("Sicherung", "c3_*.bin"), ("alle Dateien", "*")])
+        if datei and messagebox.askyesno("Bake", f"{os.path.basename(datei)} komplett zurueckschreiben (Firmware, Einstellungen, Loop)?\n\n"
+                                         "Danach startet der C3 neu und sendet sofort.", icon="warning", default="no"):
+            self.starte([self.skript("bake_firmware.sh", "-y", "zurueck", datei)])
 
     # ---------- Fern-API ----------
     def api_hilfe(self):
